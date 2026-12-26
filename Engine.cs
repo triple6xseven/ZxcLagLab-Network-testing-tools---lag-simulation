@@ -40,29 +40,19 @@ static class Procs {
     }
 
     // Ключ порта: (протокол << 16) | порт, протокол 6 = TCP, 17 = UDP.
-    public static HashSet<int> Ports(string names, bool tree) {
-        var pids = Pids(names, tree); var s = new HashSet<int>();
-        if (pids.Count == 0) return s;
-        foreach (var af in new[] { 2, 23 }) { Scan(s, pids, true, af); Scan(s, pids, false, af); }
-        return s;
-    }
+    public static HashSet<int> Ports(string names, bool tree) =>
+        ExclusivePorts(Pids(names, tree), ConnectionInventory.Read());
 
-    static void Scan(HashSet<int> s, HashSet<int> pids, bool tcp, int af) {
-        int Get(IntPtr b, ref int sz) => tcp ? N.GetExtendedTcpTable(b, ref sz, false, af, 5, 0) : N.GetExtendedUdpTable(b, ref sz, false, af, 1, 0);
-        int size = 0; Get(IntPtr.Zero, ref size);
-        var buf = Marshal.AllocHGlobal(size + 64);
-        try {
-            size += 64; if (Get(buf, ref size) != 0) return;
-            bool v4 = af == 2;
-            int row = tcp ? (v4 ? 24 : 56) : (v4 ? 12 : 28), po = tcp ? (v4 ? 8 : 20) : (v4 ? 4 : 20), pi = tcp ? (v4 ? 20 : 52) : (v4 ? 8 : 24);
-            int cnt = Marshal.ReadInt32(buf);
-            for (int i = 0; i < cnt; i++) {
-                int o = 4 + i * row;
-                if (!pids.Contains(Marshal.ReadInt32(buf, o + pi))) continue;
-                int pr = (ushort)Marshal.ReadInt16(buf, o + po); pr = ((pr & 0xFF) << 8) | (pr >> 8);
-                s.Add(((tcp ? 6 : 17) << 16) | pr);
-            }
-        } finally { Marshal.FreeHGlobal(buf); }
+    // A port-only matcher cannot prove ownership. Reject every shared,
+    // unknown or ambiguous port across both address families, including
+    // sockets of a different owner. Never guess from one matching row.
+    internal static HashSet<int> ExclusivePorts(HashSet<int> selected, IEnumerable<ConnectionRow> rows)
+    {
+        if (selected.Count == 0) return new();
+        return rows.Where(r => r.Key.LocalPort > 0)
+            .GroupBy(r => (r.Key.Protocol << 16) | r.Key.LocalPort)
+            .Where(g => g.All(r => r.Pid > 0 && selected.Contains(r.Pid))
+                && g.Select(r => r.Pid).Distinct().Count() == 1)
+            .Select(g => g.Key).ToHashSet();
     }
 }
-

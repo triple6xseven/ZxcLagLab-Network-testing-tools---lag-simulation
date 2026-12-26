@@ -42,23 +42,29 @@ class Scenario
         }
         foreach (var m in Markers) if (m == null || !double.IsFinite(m.Time) || m.Time < 0) throw new ArgumentException("Invalid marker");
         foreach (var r in Rules) { if (r == null) throw new ArgumentException("Null adaptive rule"); r.Validate(); }
-        foreach (var p in Measurements) if (p == null || !double.IsFinite(p.Time) || p.Time < 0 || !double.IsFinite(p.Rtt) || p.Rtt < -1) throw new ArgumentException("Invalid measurement");
+        foreach (var p in Measurements) if (p == null || !double.IsFinite(p.Time) || p.Time < 0 || !double.IsFinite(p.Rtt) || p.Rtt < -1 || !double.IsFinite(p.Jitter) || p.Jitter < 0 || !double.IsFinite(p.Loss) || p.Loss < 0 || p.Loss > 100) throw new ArgumentException("Invalid measurement");
         if (!Enum.IsDefined(Stop)) throw new ArgumentException("Invalid stop behavior");
     }
     public NetworkConfig Evaluate(double elapsed, NetworkConfig baseline)
     {
-        double t = Length > 0 ? elapsed % Length : 0;
-        var result = baseline.Copy();
-        // Gaps are clean; the baseline is used for ramp interpolation only.
-        result = new NetworkConfig();
+        double length = Length;
+        return EvaluateAtLength(elapsed, length);
+    }
+    // Called with a frozen validated run snapshot; length computed once.
+    internal NetworkConfig EvaluateAtLength(double elapsed, double length)
+    {
+        double t = length > 0 ? elapsed % length : 0;
+        long loop = length > 0 ? (long)Math.Floor(elapsed / length) : 0;
+        // Gaps are clean. The baseline is restored by the runner, not sampled per clip.
+        var result = new NetworkConfig();
         foreach (var c in Clips.Where(c => t >= c.Start && t < c.End).OrderBy(c => c.Priority).ThenBy(c => c.Start))
         {
             double local = (t - c.Start) % c.Duration;
             var value = c.Effects.Copy();
             double weight = c.RampIn > 0 && local < c.RampIn ? local / c.RampIn : c.RampOut > 0 && local > c.Duration - c.RampOut ? (c.Duration - local) / c.RampOut : 1;
             if (weight < 1) { value.Inbound = EffectProfile.Lerp(new(), value.Inbound, weight); value.Outbound = EffectProfile.Lerp(new(), value.Outbound, weight); }
-            value.Inbound.FreezeToken = c.Id + ":" + (long)Math.Floor(elapsed / Length) + ":" + (int)((t - c.Start) / c.Duration); value.Outbound.FreezeToken = value.Inbound.FreezeToken;
-            if (c.Blend == BlendMode.Add) { result.Inbound = EffectProfile.Add(result.Inbound, value.Inbound); result.Outbound = EffectProfile.Add(result.Outbound, value.Outbound); result.Enabled = result.Enabled || value.Enabled; } else result = value;
+            value.Inbound.FreezeToken = c.Id + ":" + loop + ":" + (int)((t - c.Start) / c.Duration); value.Outbound.FreezeToken = value.Inbound.FreezeToken;
+            if (c.Blend == BlendMode.Add) { if (!value.Enabled) continue; if (!result.Enabled) result = new NetworkConfig(); result.Inbound = EffectProfile.Add(result.Inbound, value.Inbound); result.Outbound = EffectProfile.Add(result.Outbound, value.Outbound); result.Enabled = result.Enabled || value.Enabled; } else result = value;
         }
         return result;
     }

@@ -1,0 +1,35 @@
+name: Windows driver-free CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  driver-free:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build Windows desktop application
+        shell: pwsh
+        run: dotnet build zxcLagLab.csproj -c Release
+      - name: Run driver-free self-test
+        shell: pwsh
+        run: dotnet bin/Release/net10.0-windows/win-x64/zxcLagLab.dll --self-test
+      - name: Run in-memory transport and loopback Studio tests
+        shell: pwsh
+        run: dotnet bin/Release/net10.0-windows/win-x64/zxcLagLab.dll --studio-test
+      - name: Validate bundled scenarios
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem examples -Filter *.zxcscenario) {
+            dotnet bin/Release/net10.0-windows/win-x64/zxcLagLab.dll --validate $file.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

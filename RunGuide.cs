@@ -104,7 +104,7 @@ partial class Win
         }
         var parts = new List<string>();
         if (!target.All && !string.IsNullOrWhiteSpace(target.Process))
-            parts.Add(UI("Процессы: ", "Processes: ") + target.Process + (target.Tree ? UI(" и дочерние", " and children") : ""));
+            parts.Add(UI("Процессы (оценка по портам): ", "Processes (port estimate): ") + target.Process + (target.Tree ? UI(" и дочерние", " and children") : ""));
         if (!string.IsNullOrWhiteSpace(target.Ip)) parts.Add("IP " + target.Ip);
         if (!string.IsNullOrWhiteSpace(target.Port)) parts.Add(UI("Порт ", "Port ") + target.Port);
         if (parts.Count == 0) parts.Add(target.All

@@ -39,7 +39,7 @@ static class CommandLine
         for (int i = 0; i < plans.Length; i++)
         {
             var settings = target?.ToSettings() ?? new Settings { Tcp = true, Udp = true, Proc = Value("--process") ?? "", Ip = Value("--ip") ?? "", Port = Value("--port") ?? "", All = args.Contains("--all"), ProbeFeedback = args.Contains("--feedback"),Loop=args.Contains("--loopback") };
-            settings.Seed(); var engine = new Engine(settings); engine.SetTrafficRules(settings.TrafficRules??new()); engine.AllowDriverLoad=args.Contains("--allow-driver-load"); using var run = new ScenarioRunner(engine, settings) { ProbeHost = Value("--probe") ?? target?.Probe ?? "1.1.1.1" };
+            settings.Seed(); var engine = new Engine(settings); engine.SetTrafficRules(settings.TrafficRules??new()); engine.AllowDriverLoad=args.Contains("--allow-driver-load"); using var run = new ScenarioRunner(engine, settings) { ProbeHost = Value("--probe") ?? target?.Probe ?? "" };
             try
             {
                 await run.StartAsync(plans[i]);

@@ -99,7 +99,7 @@ static class StudioTests
         var q=new PacketSchedule<string>((_,_)=>{}){MaxBytes=10,MaxPackets=4};q.Add("one",1,0,0,true,false,"A");q.Add("two",1,0,0,true,false,"B");q.Release(false,1,"A");Check(q.Take(1,out var item,out _)&&item=="one"&&!q.Take(1,out _,out _),"Freeze release isolated by rule");q.Clear(DropReason.Stop);
         var settings=new Settings{Udp=true,All=true,DelayOn=false,FreezeOn=true,FreezeMs=0,QueuePackets=16,QueueMegabytes=1};var memory=new MemoryTransport();var engine=new Engine(settings,memory);
         Check(await engine.StartAsync()==null,"engine runs with injectable transport without a driver");
-        try{for(int i=0;i<40;i++)memory.Inject(original);await Wait(()=>engine.Seen==40,"capture consumed");Check(engine.Qn==16&&engine.OverflowDropped==24,"real engine packet-cap overflow accounting");}
+        try{for(int i=0;i<40;i++)memory.Inject(original);await Wait(()=>engine.OverflowDropped==24 && engine.Qn==16,"capture and final accounting complete");Check(engine.Qn==16&&engine.OverflowDropped==24,"real engine packet-cap overflow accounting");}
         finally{await engine.StopAsync();}
         Check(engine.Qn==0&&engine.QueueBytes==0&&engine.StopDropped==16&&memory.CloseCount==1,"pending ownership drained and transport closed once on shutdown");
         var failure=new MemoryTransport{FailSend=true};var errors=new Engine(new Settings{Udp=true,All=true},failure);Check(await errors.StartAsync()==null,"send-failure fixture starts");try{failure.Inject(original);await Wait(()=>errors.SendErrors==1,"failed send");Check(errors.Reinjected==0&&errors.LastSendError==1234,"send failures separate from reinjection and intentional drops");}finally{await errors.StopAsync();}
@@ -111,6 +111,38 @@ static class StudioTests
         try{isolatedMemory.Inject(original);isolatedMemory.Inject(Udp(new byte[]{1},24003,24004));await Wait(()=>isolatedEngine.Qn==2,"two independently frozen flows");first.Enabled=false;isolatedEngine.SetTrafficRules(new[]{first,second});await Wait(()=>isolatedEngine.Reinjected==1,"one changed rule released");Check(isolatedEngine.Qn==1,"editing one rule preserves another rule's Freeze lifecycle");}finally{await isolatedEngine.StopAsync();}
         var lateMemory=new MemoryTransport();var lateSettings=new Settings{Udp=true,All=true};var late=new Engine(lateSettings,lateMemory);await late.StartAsync();
         try{await Task.Delay(150);late.Override(new(){Inbound=new(){FreezeOn=true,FreezeMs=100,FreezeToken="step"},Outbound=new(){FreezeOn=true,FreezeMs=100,FreezeToken="step"}});lateMemory.Inject(original);await Wait(()=>late.Qn==1,"late freeze");Check(late.Reinjected==0,"late Freeze does not expire at engine start offset");await Wait(()=>late.Reinjected==1,"finite late freeze released");}finally{await late.StopAsync();}
+        // A release between the receiver's scheduling decision and queue
+        // insertion must not strand the late packet in a completed Freeze.
+        var raceMemory = new MemoryTransport();
+        var race = new Engine(new Settings { Udp = true, All = true, FreezeOn = true, FreezeMs = 0 }, raceMemory);
+        using (var entered = new ManualResetEventSlim())
+        using (var resume = new ManualResetEventSlim())
+        {
+            await race.StartAsync();
+            try {
+                raceMemory.Inject(original); await Wait(() => race.Qn == 1, "first held packet");
+                race.BeforeEnqueue = () => { entered.Set(); if (!resume.Wait(4000)) throw new TimeoutException("enqueue gate"); };
+                raceMemory.Inject(original);
+                Check(entered.Wait(4000), "second packet paused before queue insertion");
+                race.Override(new NetworkConfig());
+                await Wait(() => race.Reinjected == 1, "release first packet while receiver paused");
+                race.BeforeEnqueue = null; resume.Set();
+                await Wait(() => race.Reinjected == 2, "late packet follows released Freeze");
+                Check(race.Qn == 0 && race.ExpiredDropped == 0, "release/enqueue interleave never strands a packet");
+            } finally { resume.Set(); await race.StopAsync(); }
+        }
+        var owned = new System.Collections.Generic.HashSet<int> { 42 };
+        var endpoint = new FlowKey(17, "127.0.0.1", 24001, "", 0);
+        var owner = new ConnectionRow(endpoint, 42, "fixture", "Bound", "");
+        Check(Procs.ExclusivePorts(owned, new[] { owner }).Contains((17 << 16) | 24001) &&
+              Procs.ExclusivePorts(owned, new[] { owner, owner with { Pid = 43 } }).Count == 0 &&
+              Procs.ExclusivePorts(owned, new[] { owner, owner with { Pid = 0 } }).Count == 0,
+              "process estimate passes through ambiguous and unknown ownership");
+        var fragmented = (byte[])original.Clone(); fragmented[6] |= 0x20;
+        Check(Engine.TryUnfragmentedPort(original, original.Length, true, out _) &&
+              !Engine.TryUnfragmentedPort(fragmented, fragmented.Length, true, out _) &&
+              !Engine.TryUnfragmentedPort(original, 24, true, out _),
+              "fragmented and incomplete packets are not attributed by guessed ports");
         var bytesMemory=new MemoryTransport();var bytesEngine=new Engine(new Settings{Udp=true,All=true,FreezeOn=true,FreezeMs=0,QueuePackets=1000,QueueMegabytes=1},bytesMemory);await bytesEngine.StartAsync();
         try{var large=Udp(new byte[60000]);for(int i=0;i<24;i++)bytesMemory.Inject(large);await Wait(()=>bytesEngine.OverflowDropped==8,"byte limit overflow");Check(bytesEngine.Qn==16&&bytesEngine.QueueBytes==1048576,"engine byte budget counts allocated pool buffers");}finally{await bytesEngine.StopAsync();}
         var scenarioMemory=new MemoryTransport();var scenarioSettings=new Settings{Udp=true,All=true};scenarioSettings.TrafficRules.Add(new(){Enabled=true,Flow=header.Flow(true),FollowScenario=true});var scenarioEngine=new Engine(scenarioSettings,scenarioMemory);scenarioEngine.SetTrafficRules(scenarioSettings.TrafficRules);

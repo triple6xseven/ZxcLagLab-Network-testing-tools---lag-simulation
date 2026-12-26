@@ -27,7 +27,7 @@ static class ConnectionInventory
                 if (sizeError != 0 && sizeError != 122) throw new System.ComponentModel.Win32Exception(sizeError);
                 if (size <= 0) break;
                 IntPtr buffer = Marshal.AllocHGlobal(size); try {
-                    int capacity = size, error = Get(buffer, ref size); if (error == 122) continue; if (error != 0) throw new System.ComponentModel.Win32Exception(error);
+                    int capacity = size, error = Get(buffer, ref size); if (error == 122) { if (retry == 2) throw new System.ComponentModel.Win32Exception(error); continue; } if (error != 0) throw new System.ComponentModel.Win32Exception(error);
                     int count = Marshal.ReadInt32(buffer), row = tcp ? (af == 2 ? 24 : 56) : (af == 2 ? 12 : 28);
                     if (count < 0 || count > (capacity - 4) / row) throw new InvalidOperationException("Invalid IP Helper table size");
                     for (int i = 0; i < count; i++) {

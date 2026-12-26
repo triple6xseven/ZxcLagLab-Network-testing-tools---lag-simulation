@@ -54,7 +54,7 @@ dotnet build .\zxcLagLab.csproj -c Release
 dotnet .\bin\Release\net10.0-windows\win-x64\zxcLagLab.dll --self-test
 ```
 
-The self-test runs without a driver. For a self-contained ZIP, run `build.bat`. The output is `artifacts/zxcLagLab-<version>-portable.zip`. Use `run-latest.bat` to open the last successful portable build. The Windows application requests elevation for traffic control. Building the installer also requires Inno Setup 6 and its Russian language file.
+The self-test runs without a driver. Windows CI builds and runs driver-free core and Studio tests plus the bundled example validation, without opening a native WinDivert handle. For a self-contained ZIP, run `build.bat`. The output is `artifacts/zxcLagLab-<version>-portable.zip`. Use `run-latest.bat` to open the last successful portable build. The Windows application requests elevation for traffic control. Building the installer also requires Inno Setup 6 and its Russian language file.
 
 Start with [the command line](CommandLine.cs), [the desktop application](App.cs), [the network model](NetworkModel.cs) or [the tests](SelfTests.cs). The [example scenarios](examples) work without private captures. See the [contribution guide](CONTRIBUTING.md) to submit changes.
 
@@ -68,13 +68,13 @@ Start with [the command line](CommandLine.cs), [the desktop application](App.cs)
 
 Add latency and jitter, drop packets, cap throughput, hold packets with Freeze, or test spikes, duplicates, reordering, and periodic outages. Configure inbound and outbound traffic separately when you want to isolate one side of the connection. Reuse a preset for quick tests, or create rules that target specific flows.
 
-Use traffic you own or have permission to test. The selected target and the engine status are shown separately, so you can check what the next run will affect before pressing Start.
+Use traffic you own or have permission to test. The selected target and the engine status are shown separately, so you can check what the next run will affect before pressing Start. Process selection is a conservative port-ownership estimate, not guaranteed per-packet attribution. Ambiguous, expired and unsupported observations are passed through; use an explicit connection rule for controlled tests. Process estimates do not apply to loopback traffic.
 
 ## Scenarios and run comparison
 
 Build a timeline with phases such as **Baseline → Degradation → Recovery**. Set when an effect starts, how long it lasts, and whether it ramps in or out. Scenarios can include conditional rules, and a recording can capture changes to effect settings for a later run.
 
-After two runs, open **Scenarios → Run history** and choose a baseline and a follow-up. Graphs share the same time axis, starting at scenario launch. LagLab shows which test conditions changed and shows missing measurements as gaps. From a saved event you can inspect nearby retained packets and export the interval to PCAPNG when available.
+After two runs, open **Scenarios → Run history** and choose a baseline and a follow-up. Graphs share the same time axis, starting at scenario launch. LagLab shows which test conditions changed and shows missing measurements as gaps. Live ICMP probing is off until you explicitly enter a host; leave it blank for an offline scenario. Additive overlap preserves reorder duration and uses the later active periodic outage schedule as a unit. From a saved event you can inspect nearby retained packets and export the interval to PCAPNG when available.
 
 
 ## Connections and packet capture
