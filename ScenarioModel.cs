@@ -100,6 +100,32 @@ class RuleState
 {
     public bool Active;
     double since = -1, lastChange = double.NegativeInfinity;
+    ProbeSample lastEvidence;
+    // A render/control tick is not a new network measurement. Dwell is
+    // established by fresh observations, not by repeating the same sample.
+    public bool Observe(AdaptiveRule rule, ProbeSample sample, double now)
+    {
+        if (sample == null || now - sample.Time > 3 || sample.Time > now || (sample.Rtt < 0 && rule.Metric != RuleMetric.Loss))
+        {
+            bool changed = Active;
+            Active = false; since = -1; lastEvidence = null;
+            if (changed) lastChange = now;
+            return changed;
+        }
+        if (ReferenceEquals(lastEvidence, sample)) return false;
+        // A missing interval breaks continuity even if the runner was paused
+        // or did not receive an intermediate tick during the gap.
+        if (lastEvidence != null && sample.Time - lastEvidence.Time > 3)
+        {
+            bool changed = Active;
+            Active = false; since = -1;
+            if (changed) lastChange = sample.Time;
+            lastEvidence = sample;
+            return Update(rule, sample, sample.Time) || changed;
+        }
+        lastEvidence = sample;
+        return Update(rule, sample, sample.Time);
+    }
     public bool Update(AdaptiveRule r, ProbeSample sample, double time)
     {
         double value = r.Metric == RuleMetric.Rtt ? sample.Rtt : r.Metric == RuleMetric.Jitter ? sample.Jitter : sample.Loss;

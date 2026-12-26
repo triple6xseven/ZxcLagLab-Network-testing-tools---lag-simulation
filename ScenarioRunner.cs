@@ -35,6 +35,15 @@ class RunReport
     public List<ProbeSample> Probes = new();
     public List<RunEvent> Events = new();
     public long OmittedSamples, OmittedEvents, OmittedProbes;
+    // Entries are append-only after publication by the runner. Copy the lists
+    // while synchronized so slow disk writes never hold the runner lock.
+    internal RunReport Snapshot()
+    {
+        var copy = (RunReport)MemberwiseClone();
+        copy.Samples = new(Samples); copy.Probes = new(Probes); copy.Events = new(Events);
+        copy.RuleStatistics = (RuleCounterSnapshot[])RuleStatistics.Clone();
+        return copy;
+    }
 }
 
 // A single run owns the transport override. Its clock is independent of WPF/rendering.
@@ -51,8 +60,9 @@ class ScenarioRunner : IDisposable
     NetworkConfig original, last;
     Scenario scenario;
     readonly Dictionary<string, RuleState> rules = new();
-    public bool Running { get; private set; }
-    public bool Paused { get; private set; }
+    volatile bool running, paused;
+    public bool Running { get => running; private set => running = value; }
+    public bool Paused { get => paused; private set => paused = value; }
     public double Position { get { lock (sync) return Math.Max(0, (Paused ? heldAt : clock.Elapsed.TotalSeconds) - pausedTotal); } }
     public Scenario Active => scenario;
     public ScenarioHistoryEntry CompletedSummary(){lock(sync){if(Report==null||Running||Report.Result=="running")return null;var s=Report.Samples.LastOrDefault();return new(Report.StartedUtc,Report.Scenario.Name,Report.Result,Report.Seed,Position,s?.Seen??0,s?.Sent??0,s?.DroppedTotal??0,s?.SendErrors??0);}}
@@ -63,8 +73,22 @@ class ScenarioRunner : IDisposable
     ProbeSample[] replay = Array.Empty<ProbeSample>();
     string activeProbe = "";
     public ScenarioRunner(Engine e, Settings s) { engine = e; settings = s; engine.Event += EngineEvent; }
-    void EngineEvent(string text) { if (Running) AddEvent("engine", text); }
-    void AddEvent(string kind, string message) { lock (sync) { if (Report != null) { if (Report.Events.Count < 100000) Report.Events.Add(new() { Time = Position, Utc = DateTime.UtcNow, Kind = kind, Message = message }); else Report.OmittedEvents++; } } Notice?.Invoke(message); }
+    void RecordEvent(string kind, string message)
+    {
+        // Caller holds sync. A closed report cannot receive a late engine event.
+        if (Report == null) return;
+        if (Report.Events.Count < 100000) Report.Events.Add(new() { Time = Position, Utc = DateTime.UtcNow, Kind = kind, Message = message });
+        else Report.OmittedEvents++;
+    }
+    void Notify(string message)
+    {
+        var subscribers = Notice;
+        if (subscribers == null) return;
+        foreach (Action<string> subscriber in subscribers.GetInvocationList())
+            try { subscriber(message); } catch (Exception e) { Log.W("scenario notice: " + e.Message); }
+    }
+    void EngineEvent(string text) { lock (sync) { if (!Running) return; RecordEvent("engine", text); } Notify(text); }
+    void AddEvent(string kind, string message) { lock (sync) { if (!Running) return; RecordEvent(kind, message); } Notify(message); }
     public async Task StartAsync(Scenario source)
     {
         await lifecycle.WaitAsync().ConfigureAwait(false); try
@@ -98,8 +122,8 @@ class ScenarioRunner : IDisposable
         }
         finally { lifecycle.Release(); }
     }
-    public void Pause() { lock (sync) { if (!Running || Paused) return; heldAt = clock.Elapsed.TotalSeconds; Paused = true; } AddEvent("run", "run.pause (current effects remain active)"); }
-    public void Resume() { lock (sync) { if (!Running || !Paused) return; pausedTotal += clock.Elapsed.TotalSeconds - heldAt; Paused = false; } AddEvent("run", "run.resume"); }
+    public void Pause() { const string message = "run.pause (current effects remain active)"; lock (sync) { if (!Running || Paused) return; heldAt = clock.Elapsed.TotalSeconds; Paused = true; RecordEvent("run", message); } Notify(message); }
+    public void Resume() { const string message = "run.resume"; lock (sync) { if (!Running || !Paused) return; pausedTotal += clock.Elapsed.TotalSeconds - heldAt; Paused = false; RecordEvent("run", message); } Notify(message); }
     public async Task StopAsync(bool emergency = false)
     {
         await lifecycle.WaitAsync().ConfigureAwait(false); try
@@ -118,17 +142,32 @@ class ScenarioRunner : IDisposable
     }
     void Finish(string result, bool emergency = false)
     {
-        lock(sync){
-        if (!Running) return;
-        AddEvent("run", "run." + result); Running = false; if (Paused) pausedTotal += clock.Elapsed.TotalSeconds - heldAt; Paused = false; clock.Stop(); Report.FinishedUtc = DateTime.UtcNow; Report.Result = result;
-        var behavior = emergency ? StopBehavior.Disable : scenario.Stop;
-        if (behavior == StopBehavior.Keep) { (last.Enabled ? last.Inbound : new EffectProfile()).To(settings); settings.Outbound = last.Enabled ? last.Outbound.Copy() : new(); settings.SplitDirections = true; }
-        if (behavior == StopBehavior.Disable) { new EffectProfile().To(settings); settings.Outbound = new(); }
-        engine.Override(null); engine.UpdateSettings();
-        Sample(Position); Notice?.Invoke("run." + result);
+        string message = "run." + result;
+        lock(sync) {
+            if (!Running) return;
+            RecordEvent("run", message);
+            if (Paused) pausedTotal += clock.Elapsed.TotalSeconds - heldAt;
+            Paused = false; clock.Stop(); Report.FinishedUtc = DateTime.UtcNow;
+            var behavior = emergency ? StopBehavior.Disable : scenario.Stop;
+            if (behavior == StopBehavior.Keep) { (last.Enabled ? last.Inbound : new EffectProfile()).To(settings); settings.Outbound = last.Enabled ? last.Outbound.Copy() : new(); settings.SplitDirections = true; }
+            if (behavior == StopBehavior.Disable) { new EffectProfile().To(settings); settings.Outbound = new(); }
+            engine.Override(null); engine.UpdateSettings();
+            Sample(Position, final: true);
+            Report.Result = result;
+            // Publish completion only after teardown and final report sample.
+            Running = false;
         }
+        Notify(message);
     }
-    void Sample(double time) { lock (sync) { Report.RuleStatistics=engine.RuleStatistics.Select(r=>r.Snapshot()).ToArray(); if (Report.Samples.Count >= 100000) { Report.OmittedSamples++; return; } Report.Samples.Add(new() { Time = time, RequestedDelay = engine.LiveDelay, ActualHoldMs = engine.ActualHoldMs, Seen = engine.Seen, Sent = engine.Sent, SentBytes = engine.SentBytes, Lost = engine.LossDropped, Outage=engine.OutageDropped, DroppedTotal=engine.Dropped, SendErrors = engine.SendErrors, Overflow = engine.OverflowDropped, Expired = engine.ExpiredDropped, Stopped = engine.StopDropped, Bytes = engine.Bytes, QueuePackets = engine.Qn, QueueBytes = engine.QueueBytes }); } }
+    void Sample(double time, bool final = false) { lock (sync) {
+        Report.RuleStatistics = engine.RuleStatistics.Select(r => r.Snapshot()).ToArray();
+        var samples = Report.Samples;
+        bool replace = final && samples.Count > 0 && (samples.Count >= 100000 || samples[^1].Time == time);
+        if (!replace && samples.Count >= 100000) { Report.OmittedSamples++; return; }
+        var value = new RunSample { Time = time, RequestedDelay = engine.LiveDelay, ActualHoldMs = engine.ActualHoldMs, Seen = engine.Seen, Sent = engine.Sent, SentBytes = engine.SentBytes, Lost = engine.LossDropped, Outage = engine.OutageDropped, DroppedTotal = engine.Dropped, SendErrors = engine.SendErrors, Overflow = engine.OverflowDropped, Expired = engine.ExpiredDropped, Stopped = engine.StopDropped, Bytes = engine.Bytes, QueuePackets = engine.Qn, QueueBytes = engine.QueueBytes };
+        if (replace) { if (samples[^1].Time != time) Report.OmittedSamples++; samples[^1] = value; }
+        else samples.Add(value);
+    } }
     async Task Loop(CancellationToken ct)
     {
         double nextSample = 0, nextProbe = 0; Task<ProbeSample> probe = null; ProbeSample latest = null;
@@ -150,7 +189,17 @@ class ScenarioRunner : IDisposable
                         if (probe != null && probe.IsCompleted) { latest = await probe; probe = null; if (latest != null) { lock (sync) { if (Report.Probes.Count < 100000) Report.Probes.Add(latest); else Report.OmittedProbes++; } } }
                         if (activeProbe.Length > 0 && probe == null && time >= nextProbe) { nextProbe = time + 1; probe = Probe(ping, time,ct); }
                     }
-                    if (latest != null && time - latest.Time <= 3) { foreach (var r in scenario.Rules.OrderBy(r => r.Priority)) { if (rules[r.Id].Update(r, latest, time)) AddEvent("rule", r.Name + " " + (rules[r.Id].Active ? "enter" : "exit") + $" RTT={latest.Rtt:0.0} jitter={latest.Jitter:0.0} loss={latest.Loss:0.0}%"); if (rules[r.Id].Active) last = r.Effects.Copy(); } }
+                    foreach (var r in scenario.Rules.OrderBy(r => r.Priority))
+                    {
+                        var state = rules[r.Id];
+                        if (state.Observe(r, latest, time))
+                        {
+                            string evidence = latest == null || time - latest.Time > 3 ? " (evidence stale)"
+                                : $" RTT={latest.Rtt:0.0} jitter={latest.Jitter:0.0} loss={latest.Loss:0.0}%";
+                            AddEvent("rule", r.Name + " " + (state.Active ? "enter" : "exit") + evidence);
+                        }
+                        if (state.Active) last = r.Effects.Copy();
+                    }
                     engine.Override(last);
                     double local = time % runLength; string names = string.Join(" + ", scenario.Clips.Where(c => local >= c.Start && local < c.End).Select(c => c.Name));
                     if (names != previous) { previous = names; AddEvent("step", names.Length == 0 ? "step.clean" : "step " + names); }
@@ -173,11 +222,28 @@ class ScenarioRunner : IDisposable
     {
         double rtt = -1; try { var r = await ping.SendPingAsync(activeProbe,TimeSpan.FromSeconds(1),new byte[32],null,ct); if (r.Status == IPStatus.Success) rtt = r.RoundtripTime; } catch { }
         if(ct.IsCancellationRequested)return null;
-        lock (sync) { var values = Report.Probes.TakeLast(19).Select(p => p.Rtt).Append(rtt).ToArray(); return new() { Time = Position, RequestTime = time, Rtt = rtt, Jitter = ProbeStatistics.Jitter(values), Loss = 100.0 * values.Count(x => x < 0) / values.Length, Host = activeProbe, Feedback = settings.ProbeFeedback }; }
+        lock (sync) { var values = Report.Probes.TakeLast(19).Select(p => p.Rtt).Append(rtt).ToArray(); return new() { Time = Position, RequestTime = time, Rtt = rtt, Jitter = ProbeStatistics.Jitter(values), Loss = 100.0 * values.Count(x => x < 0) / values.Length, Host = activeProbe, Feedback = Report.Feedback }; }
     }
-    public void Export(string path) { lock (sync) { if (Report == null) throw new InvalidOperationException("No report"); string temp = path + ".tmp"; File.WriteAllText(temp, System.Text.Json.JsonSerializer.Serialize(Report, ModelJson.Options)); File.Move(temp, path, true); } }
+    public void Export(string path)
+    {
+        RunReport snapshot;
+        lock (sync)
+        {
+            if (Report == null || Running || Report.Result == "running") throw new InvalidOperationException("A completed report is required.");
+            snapshot = Report.Snapshot();
+        }
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew))
+                System.Text.Json.JsonSerializer.Serialize(stream, snapshot, ModelJson.Options);
+            File.Move(temp, path, true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
     public ProbeSample[] ProbeSnapshot() { lock (sync) return Report?.Probes.TakeLast(240).ToArray() ?? Array.Empty<ProbeSample>(); }
-    public void CaptureFinalStats() { if (Report != null) Sample(Position); }
+    public List<ProbeSample> AllProbeSnapshot() { lock (sync) return Report == null ? new() : ModelJson.Clone(Report.Probes); }
+    public void CaptureFinalStats() { lock (sync) { if (Report != null && !Running) Sample(Position, final: true); } }
     public void Dispose()
     {
         lifecycle.Wait();
@@ -185,9 +251,13 @@ class ScenarioRunner : IDisposable
         {
             if (disposed) return;
             disposed = true;
+            bool ownedActiveRun = Running;
             cancel?.Cancel();
             try { worker?.GetAwaiter().GetResult(); }
-            finally { engine.Event -= EngineEvent; cancel?.Dispose(); }
+            finally {
+                try { if (ownedActiveRun) { engine.StopNow(); Finish("disposed", emergency: true); } }
+                finally { engine.Event -= EngineEvent; cancel?.Dispose(); }
+            }
         }
         finally { lifecycle.Release(); }
     }

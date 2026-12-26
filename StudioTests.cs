@@ -272,8 +272,13 @@ static class StudioTests
             check(!engine.On && !runner.Running && transport.CloseCount == 1 && engine.ActiveTarget == null &&
                 engine.Current.Outbound.DelayOn && ReferenceEquals(runner.Report, restored), "failed replacement closes previous session, clears override and preserves its report");
             var retry = Plan(StopBehavior.Keep, duration: .15);
+            int finalNotices = 0; bool finalReady = false;
+            runner.Notice += message => { if (message == "run.completed") throw new InvalidOperationException("synthetic notice failure"); };
+            runner.Notice += message => { if (message == "run.completed") { finalReady = !runner.Running && runner.Report.Result == "completed" &&
+                runner.Report.Samples.Count > 0 && engine.Current.Outbound.LossOn; Interlocked.Increment(ref finalNotices); } };
             await runner.StartAsync(retry);
-            await Wait(() => runner.CompletedSummary()?.Result == "completed", "natural completion");
+            await Wait(() => Volatile.Read(ref finalNotices) > 0, "natural completion notice");
+            check(finalReady && finalNotices == 1, "completion notice follows final report and restored/kept engine state exactly once");
             check(engine.On && engine.Current.Outbound.LossOn && !engine.Current.Outbound.DelayOn, "natural Keep leaves final effects active");
 
             await runner.StartAsync(Plan(StopBehavior.Keep, enabled: false));
@@ -301,6 +306,34 @@ static class StudioTests
                     emergencyRunner.CompletedSummary()?.Result == "emergency", "emergency stops scenario and transport with a held packet");
             }
             finally { await emergencyEngine.StopAsync(); }
+
+            var disposeTransport = new MemoryTransport();
+            var disposeSettings = new Settings { Udp = true, Ip = "127.0.0.1", Loop = true };
+            var disposeEngine = new Engine(disposeSettings, disposeTransport);
+            using var disposeRunner = new ScenarioRunner(disposeEngine, disposeSettings);
+            try
+            {
+                await disposeRunner.StartAsync(freeze);
+                disposeTransport.Inject(packet);
+                await Wait(() => disposeEngine.Qn == 1, "dispose held queue");
+                disposeRunner.Dispose();
+                check(!disposeRunner.Running && !disposeEngine.On && disposeEngine.Qn == 0 &&
+                    disposeTransport.CloseCount == 1 && disposeRunner.Report.Result == "disposed",
+                    "disposing an active scenario owns shutdown and final clean report");
+                int samples = disposeRunner.Report.Samples.Count;
+                disposeRunner.CaptureFinalStats(); disposeRunner.CaptureFinalStats();
+                check(disposeRunner.Report.Samples.Count == samples && disposeRunner.Report.Samples[^1].QueuePackets == 0,
+                    "final report samples are idempotent and reflect the drained queue");
+                string path = Path.Combine(Path.GetTempPath(), "laglab-report-" + Guid.NewGuid().ToString("N") + ".json");
+                try {
+                    disposeRunner.Export(path);
+                    var saved = System.Text.Json.JsonSerializer.Deserialize<RunReport>(File.ReadAllText(path), ModelJson.Options);
+                    check(saved.Result == "disposed" && saved.Samples[^1].QueuePackets == 0 &&
+                        saved.Samples[^1].Stopped == 1 && saved.Samples.Count == samples,
+                        "serialized completed report retains final stop accounting");
+                } finally { File.Delete(path); }
+            }
+            finally { await disposeEngine.StopAsync(); }
         }
         finally { await engine.StopAsync(); }
     }

@@ -52,6 +52,20 @@ static class SelfTests
         var saved = ModelJson.Clone(plan); plan.Clips[0].Effects.Inbound.Delay = 999; Check(saved.Clips[0].Effects.Inbound.Delay == 100, "snapshots do not track later edits"); Check(saved.Evaluate(4, new()).Inbound.Delay == 40, "JSON roundtrip retains timeline");
         Check(saved.Evaluate(4, new()).Inbound.FreezeToken != saved.Evaluate(4 + saved.Length, new()).Inbound.FreezeToken, "whole-scenario repeats rearm Freeze");
         var rule = new AdaptiveRule { Enter = 100, Exit = 70, EnterSeconds = 2, ExitSeconds = 2, Cooldown = 1 }; var state = new RuleState(); Check(!state.Update(rule, new() { Rtt = 110 }, 0) && !state.Update(rule, new() { Rtt = 110 }, 1), "rule dwell before entry"); Check(state.Update(rule, new() { Rtt = 110 }, 2) && state.Active, "rule enters after dwell"); Check(!state.Update(rule, new() { Rtt = 80 }, 3) && state.Active, "hysteresis holds between thresholds"); state.Update(rule, new() { Rtt = 60 }, 4); Check(state.Update(rule, new() { Rtt = 60 }, 6) && !state.Active, "rule exits after recovery dwell");
+        var evidenceState = new RuleState();
+        var only = new ProbeSample { Time = 0, Rtt = 110 };
+        Check(!evidenceState.Observe(rule, only, 0) && !evidenceState.Observe(rule, only, 2.5) && !evidenceState.Active,
+            "repeating one measurement cannot manufacture two seconds of dwell");
+        Check(!evidenceState.Observe(rule, new() { Time = 1, Rtt = 110 }, 2.6) &&
+            evidenceState.Observe(rule, new() { Time = 2, Rtt = 110 }, 2.7) && evidenceState.Active,
+            "independent fresh measurements establish dwell");
+        Check(evidenceState.Observe(rule, null, 6) && !evidenceState.Active &&
+            !evidenceState.Observe(rule, new() { Time = 7, Rtt = 110 }, 7),
+            "missing evidence releases an active rule and resets future dwell");
+        var skipped = new RuleState();
+        skipped.Observe(rule, new() { Time = 0, Rtt = 110 }, 0);
+        Check(!skipped.Observe(rule, new() { Time = 5, Rtt = 110 }, 5) && !skipped.Active,
+            "gap between observations cannot establish continuity");
         bool invalid = false; try { new Scenario { Clips = new() { new() { Duration = double.NaN } } }.Validate(); } catch (ArgumentException) { invalid = true; }
         Check(invalid, "nonfinite times rejected");
         var longPlan = new Scenario(); for (int i = 0; i < 10000; i++) longPlan.Clips.Add(new() { Start = i, Duration = 1 }); longPlan.Validate(); Check(longPlan.Length == 10000, "10,000 clip scenario supported");
