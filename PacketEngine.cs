@@ -29,7 +29,14 @@ class Engine
     bool processMode;
     string processNames;
     bool processTree;
-    HashSet<int> ports = new();
+    sealed record PortSnapshot(HashSet<int> Ports, double ExpiresAt);
+    PortSnapshot ports = new(new(), 0);
+    PortSnapshot ReadPorts()
+    {
+        double started = Now();
+        try { return new(Procs.Ports(processNames, processTree), started + 500); }
+        catch (Exception e) { Log.W("process scan: " + e.Message); return new(new(), 0); }
+    }
     public long Seen, Hit, Dropped, LossDropped, OutageDropped, Duped, Bytes, Sent, SentBytes, Bypassed, SendErrors, OverflowDropped, ExpiredDropped, StopDropped;
     public double DelayMax, LiveDelay, ActualHoldMs;
     public int MaxQ;
@@ -39,6 +46,8 @@ class Engine
     public long Reinjected;
     public Action<byte[], int, Addr> Observe;
     internal Func<byte[], int, Addr, (bool ok, uint sent, int error)> Sender;
+    // In-memory transport regression hook; never assigned by the desktop UI.
+    internal Action BeforeEnqueue;
     sealed class LiveRule { public TrafficRule Rule; public RuleCounters Counts; public Direction In, Out; }
     LiveRule[] trafficRules = Array.Empty<LiveRule>();
     System.Collections.Generic.Dictionary<FlowKey,LiveRule> trafficIndex = new();
@@ -137,7 +146,7 @@ class Engine
         string filter=activeRules.Length>0?"("+string.Join(" or ",activeRules.Select(r=>"("+r.Rule.Flow.Filter+")"))+") and not impostor":BuildFilter(s,out _);
         if(filter==null){BuildFilter(s,out var error);return error;}
         processMode=activeRules.Length==0&&!s.All&&!string.IsNullOrWhiteSpace(s.Proc);processNames=s.Proc;processTree=s.Tree;
-        ports = processMode ? Procs.Ports(processNames, processTree) : new();
+        ports = processMode ? ReadPorts() : new(new(), 0);
         if (!DriverChecks.Compile(filter, out string diagnostic)) { Log.E("WinDivert filter: " + diagnostic + " filter=" + filter); return "err.filter|" + diagnostic; }
         var target = RunTarget.From(s, "", snapshotRules: false);
         target.FlowRules = activeRules.Select(r => ModelJson.Clone(r.Rule)).ToList();
@@ -204,14 +213,34 @@ class Engine
     bool Match(byte[] p, int n, Addr a)
     {
         if (!processMode) return true;
-        if (n < 20) return false; int version = p[0] >> 4, off, proto;
-        if (version == 4) { off = (p[0] & 15) * 4; proto = p[9]; }
-        else if (version == 6 && n >= 40) { off = 40; proto = p[6]; } else return false;
-        // Extension headers/fragments are deliberately not attributed by a guessed port.
-        if ((proto != 6 && proto != 17) || off < 20 || n < off + 4) return false;
-        var active = Volatile.Read(ref ports); int sp = (p[off] << 8) | p[off + 1], dp = (p[off + 2] << 8) | p[off + 3];
-        if ((a.Flags & 0x40000) != 0) return active.Contains((proto << 16) | sp) || active.Contains((proto << 16) | dp);
-        return active.Contains((proto << 16) | (a.Out ? sp : dp));
+        // A loopback packet has two local owners; a port estimate cannot
+        // disambiguate them. Exact-flow rules remain the explicit alternative.
+        if ((a.Flags & 0x40000) != 0 || !TryUnfragmentedPort(p, n, a.Out, out int key)) return false;
+        var active = Volatile.Read(ref ports);
+        return Now() <= active.ExpiresAt && active.Ports.Contains(key);
+    }
+    internal static bool TryUnfragmentedPort(byte[] p, int n, bool outbound, out int key)
+    {
+        key = 0;
+        if (n < 20 || n > p.Length) return false;
+        int version = p[0] >> 4, off, proto, length;
+        if (version == 4) {
+            off = (p[0] & 15) * 4; proto = p[9]; length = (p[2] << 8) | p[3];
+            if (((p[6] << 8 | p[7]) & 0x3fff) != 0) return false;
+        } else if (version == 6 && n >= 40) {
+            off = 40; proto = p[6]; length = 40 + (p[4] << 8 | p[5]);
+        } else return false;
+        // Unsupported extension/fragment chains and incomplete transport
+        // headers are passed through, never attributed from guessed bytes.
+        if ((proto != 6 && proto != 17) || off < 20 || length > n ||
+            length < off + (proto == 6 ? 20 : 8)) return false;
+        if (proto == 6 && ((p[off+12] >> 4) * 4 < 20 || off + (p[off+12] >> 4) * 4 > length)) return false;
+        if (proto == 17 && ((p[off+4] << 8) | p[off+5]) != length - off) return false;
+        int index = outbound ? off : off + 2;
+        int port = (p[index] << 8) | p[index + 1];
+        if (port == 0) return false;
+        key = (proto << 16) | port;
+        return true;
     }
     internal void Send(byte[] p, int n, Addr a, bool selected = true, RuleCounters rule = null)
     {
@@ -239,15 +268,21 @@ class Engine
         if (p.ReOn && d.Random.Next() * 100 < p.Re) due += p.ReMs;
         if (p.BwOn) { double next = Math.Max(d.BwNext, now) + n * 1000.0 / (p.Kbps * 1024); if (next - now > queue.MaxAgeMs) { Interlocked.Increment(ref Dropped); Interlocked.Increment(ref OverflowDropped);if(d.Rule!=null)Interlocked.Increment(ref d.Rule.Overflow); return; } d.BwNext = next; due = Math.Max(due, d.BwNext); } else d.BwNext = now;
         if (p.SpikeOn) { if (now >= d.NextSpike) { d.SpikeEnd = now + p.SpikeMs; d.NextSpike = d.SpikeEnd + p.SpikeEvery * 1000 * (0.5 + d.Random.Next()); Event?.Invoke("effect.spike " + p.SpikeMs); } if (now < d.SpikeEnd) due = Math.Max(due, d.SpikeEnd); }
-        bool hold; lock (sync) hold = d.Freeze.Holding(now);
         double delay = due - now; LiveDelay = LiveDelay * 0.85 + delay * 0.15; DelayMax = Math.Max(DelayMax, delay);
-        Enqueue(b, n, a, due, now, hold,d);
-        if (p.DupOn && d.Random.Next() * 100 < p.Dup) { Interlocked.Increment(ref Duped); Enqueue(b, n, a, due + 1, now, hold,d); }
+        Enqueue(b, n, a, due, now,d);
+        if (p.DupOn && d.Random.Next() * 100 < p.Dup) { Interlocked.Increment(ref Duped); Enqueue(b, n, a, due + 1, now,d); }
     }
-    void Enqueue(byte[] b, int n, Addr a, double due, double now, bool hold, Direction d)
+    void Enqueue(byte[] b, int n, Addr a, double due, double now, Direction d)
     {
+        BeforeEnqueue?.Invoke();
         var data = ArrayPool<byte>.Shared.Rent(n); Buffer.BlockCopy(b, 0, data, 0, n);
-        lock (sync) { if(d.Group!=null&&!trafficRules.Any(r=>ReferenceEquals(d,r.In)||ReferenceEquals(d,r.Out)))hold=false;queue.Add(new() { Data = data, Length = n, Address = a, Rule=d.Rule }, data.Length, due, now, hold, d.Outbound,d.Group); MaxQ = Math.Max(MaxQ, queue.Count); Monitor.Pulse(sync); }
+        lock (sync) {
+            // Release and enqueue share the same synchronization boundary.
+            // Re-read the current Freeze state after renting/copying bytes;
+            // otherwise a release can occur before a stale held enqueue.
+            bool hold = d.Freeze.Holding(Now()) &&
+                (d.Group == null || trafficRules.Any(r => ReferenceEquals(d,r.In) || ReferenceEquals(d,r.Out)));
+            queue.Add(new() { Data = data, Length = n, Address = a, Rule=d.Rule }, data.Length, due, now, hold, d.Outbound,d.Group); MaxQ = Math.Max(MaxQ, queue.Count); Monitor.Pulse(sync); }
     }
     void SendLoop()
     {
@@ -262,5 +297,5 @@ class Engine
             finally{ArrayPool<byte>.Shared.Return(p.Data);}
         }
     }
-    void Track() { while (running) { if (processMode) { try { Volatile.Write(ref ports, Procs.Ports(processNames, processTree)); } catch (Exception e) { Log.W("process scan: " + e.Message); } } for (int i = 0; i < 8 && running; i++) Thread.Sleep(50); } }
+    void Track() { while (running) { if (processMode) { Volatile.Write(ref ports, ReadPorts()); } for (int i = 0; i < 8 && running; i++) Thread.Sleep(50); } }
 }

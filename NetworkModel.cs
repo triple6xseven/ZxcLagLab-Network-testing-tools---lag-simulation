@@ -92,6 +92,13 @@ class EffectProfile
         p.Delay = (a.DelayOn ? a.Delay : 0) + (b.DelayOn ? b.Delay : 0); p.Jitter = (a.DelayOn ? a.Jitter : 0) + (b.DelayOn ? b.Jitter : 0);
         p.Loss = 100 * (1 - (1 - (a.LossOn ? a.Loss : 0) / 100) * (1 - (b.LossOn ? b.Loss : 0) / 100));
         p.Dup = Math.Max(a.DupOn ? a.Dup : 0, b.DupOn ? b.Dup : 0); p.Re = Math.Max(a.ReOn ? a.Re : 0, b.ReOn ? b.Re : 0);
+        p.ReMs = Math.Max(a.ReOn ? a.ReMs : 0, b.ReOn ? b.ReMs : 0);
+        p.Burst = Math.Max(a.LossOn ? a.Burst : 0, b.LossOn ? b.Burst : 0);
+        // The profile can represent one periodic outage. A later/higher
+        // priority active outage replaces the prior schedule as a unit.
+        if (b.OutageEvery > 0 && b.OutageDuration > 0)
+        { p.OutageEvery = b.OutageEvery; p.OutageDuration = b.OutageDuration; }
+        if (!a.DelayOn && b.DelayOn) { p.Distribution = b.Distribution; p.Correlation = b.Correlation; }
         p.Kbps = a.BwOn && b.BwOn ? Math.Min(a.Kbps, b.Kbps) : b.BwOn ? b.Kbps : a.Kbps;
         p.FreezeMs = (a.FreezeOn && a.FreezeMs == 0) || (b.FreezeOn && b.FreezeMs == 0) ? 0 : Math.Max(a.FreezeOn ? a.FreezeMs : 0, b.FreezeOn ? b.FreezeMs : 0); p.FreezeToken = a.FreezeToken + "+" + b.FreezeToken;
         p.SpikeMs = Math.Max(a.SpikeMs, b.SpikeMs); p.SpikeEvery = a.SpikeOn && b.SpikeOn ? Math.Min(a.SpikeEvery, b.SpikeEvery) : b.SpikeOn ? b.SpikeEvery : a.SpikeEvery;

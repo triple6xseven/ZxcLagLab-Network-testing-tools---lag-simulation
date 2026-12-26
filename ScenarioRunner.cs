@@ -12,7 +12,7 @@ class RunSample { public double Time, RequestedDelay, ActualHoldMs; public long 
 class RunTarget
 {
     public List<TrafficRule> FlowRules = new();
-    public string Process = "", Ip = "", Port = "", Probe = "1.1.1.1";
+    public string Process = "", Ip = "", Port = "", Probe = "";
     public bool All, Tcp = true, Udp = true, Icmp, Loop, Tree, Feedback;
     public int Direction, QueuePackets = 8192, QueueMegabytes = 32;
     public double QueueAgeSeconds = 30;
@@ -58,7 +58,10 @@ class ScenarioRunner : IDisposable
     public ScenarioHistoryEntry CompletedSummary(){lock(sync){if(Report==null||Running||Report.Result=="running")return null;var s=Report.Samples.LastOrDefault();return new(Report.StartedUtc,Report.Scenario.Name,Report.Result,Report.Seed,Position,s?.Seen??0,s?.Sent??0,s?.DroppedTotal??0,s?.SendErrors??0);}}
     public RunReport Report { get; private set; }
     public event Action<string> Notice;
-    public string ProbeHost = "1.1.1.1";
+    public string ProbeHost = "";
+    double runLength;
+    ProbeSample[] replay = Array.Empty<ProbeSample>();
+    string activeProbe = "";
     public ScenarioRunner(Engine e, Settings s) { engine = e; settings = s; engine.Event += EngineEvent; }
     void EngineEvent(string text) { if (Running) AddEvent("engine", text); }
     void AddEvent(string kind, string message) { lock (sync) { if (Report != null) { if (Report.Events.Count < 100000) Report.Events.Add(new() { Time = Position, Utc = DateTime.UtcNow, Kind = kind, Message = message }); else Report.OmittedEvents++; } } Notice?.Invoke(message); }
@@ -77,13 +80,16 @@ class ScenarioRunner : IDisposable
                 var ep = new EffectProfile(); foreach (var pair in p.V) { var f = typeof(EffectProfile).GetField(pair.Key); if (f == null) continue; f.SetValue(ep, f.FieldType == typeof(bool) ? (object)(pair.Value > 0.5) : pair.Value); }
                 c.Effects = p.Snapshot?.Copy() ?? new() { Inbound = ep.Copy().Normalize(), Outbound = ep.Copy().Normalize() }; c.LinkedPreset = false;
             }
-            original = NetworkConfig.From(settings); last = original.Copy();
-            last = scenario.Evaluate(0, original);
+            original = NetworkConfig.From(settings);
+            runLength = scenario.Length;
+            replay = scenario.Measurements.OrderBy(p => p.Time).ToArray();
+            activeProbe = (ProbeHost ?? "").Trim();
+            last = scenario.EvaluateAtLength(0, runLength);
             string error = await engine.StartScenarioAsync(last, scenario.Seed).ConfigureAwait(false);
             if (error != null) throw new InvalidOperationException(error);
-            Report = new() { StartedUtc = engine.SessionStartedUtc, Scenario = ModelJson.Clone(scenario), Seed = engine.Seed, Feedback = settings.ProbeFeedback, Target = $"process={settings.Proc}; ip={settings.Ip}; port={settings.Port}; all={settings.All}; direction={settings.Dir}; TCP={settings.Tcp}; UDP={settings.Udp}; ICMP={settings.Icmp}", ProbeHost = ProbeHost };
-            Report.TargetConfig = engine.ActiveTarget ?? RunTarget.From(settings, ProbeHost);
-            Report.TargetConfig.Probe = ProbeHost;
+            Report = new() { StartedUtc = engine.SessionStartedUtc, Scenario = ModelJson.Clone(scenario), Seed = engine.Seed, Feedback = settings.ProbeFeedback, Target = $"process={settings.Proc}; ip={settings.Ip}; port={settings.Port}; all={settings.All}; direction={settings.Dir}; TCP={settings.Tcp}; UDP={settings.Udp}; ICMP={settings.Icmp}", ProbeHost = activeProbe };
+            Report.TargetConfig = engine.ActiveTarget ?? RunTarget.From(settings, activeProbe);
+            Report.TargetConfig.Probe = activeProbe;
             rules.Clear(); foreach (var r in scenario.Rules) rules[r.Id] = new();
             cancel = new(); pausedTotal = 0; Paused = false; clock.Restart(); Running = true;
             AddEvent("run", "run.start " + scenario.Name);
@@ -136,17 +142,17 @@ class ScenarioRunner : IDisposable
                 double time = Position;
                 if (!Paused)
                 {
-                    if (scenario.Loops > 0 && time >= scenario.Length * scenario.Loops) { Finish("completed"); return; }
-                    last = scenario.Evaluate(time, original);
-                    if (scenario.ReplayMeasurements) { latest = scenario.Measurements.LastOrDefault(p => p.Time <= time); }
+                    if (scenario.Loops > 0 && time >= runLength * scenario.Loops) { Finish("completed"); return; }
+                    last = scenario.EvaluateAtLength(time, runLength);
+                    if (scenario.ReplayMeasurements) { latest = LatestMeasurement(replay, time); }
                     else
                     {
                         if (probe != null && probe.IsCompleted) { latest = await probe; probe = null; if (latest != null) { lock (sync) { if (Report.Probes.Count < 100000) Report.Probes.Add(latest); else Report.OmittedProbes++; } } }
-                        if (probe == null && time >= nextProbe) { nextProbe = time + 1; probe = Probe(ping, time,ct); }
+                        if (activeProbe.Length > 0 && probe == null && time >= nextProbe) { nextProbe = time + 1; probe = Probe(ping, time,ct); }
                     }
                     if (latest != null && time - latest.Time <= 3) { foreach (var r in scenario.Rules.OrderBy(r => r.Priority)) { if (rules[r.Id].Update(r, latest, time)) AddEvent("rule", r.Name + " " + (rules[r.Id].Active ? "enter" : "exit") + $" RTT={latest.Rtt:0.0} jitter={latest.Jitter:0.0} loss={latest.Loss:0.0}%"); if (rules[r.Id].Active) last = r.Effects.Copy(); } }
                     engine.Override(last);
-                    double local = time % scenario.Length; string names = string.Join(" + ", scenario.Clips.Where(c => local >= c.Start && local < c.End).Select(c => c.Name));
+                    double local = time % runLength; string names = string.Join(" + ", scenario.Clips.Where(c => local >= c.Start && local < c.End).Select(c => c.Name));
                     if (names != previous) { previous = names; AddEvent("step", names.Length == 0 ? "step.clean" : "step " + names); }
                     if (time >= nextSample) { Sample(time); nextSample = time + 0.25; }
                 }
@@ -157,11 +163,17 @@ class ScenarioRunner : IDisposable
         catch (Exception e) { Report.Error = e.ToString(); Finish("failed"); }
         finally { if (probe != null) { try { await probe; } catch { } } }
     }
+    internal static ProbeSample LatestMeasurement(ProbeSample[] ordered, double time)
+    {
+        int lo = 0, hi = ordered.Length;
+        while (lo < hi) { int mid = lo + (hi - lo) / 2; if (ordered[mid].Time <= time) lo = mid + 1; else hi = mid; }
+        return lo == 0 ? null : ordered[lo-1];
+    }
     async Task<ProbeSample> Probe(Ping ping, double time,CancellationToken ct)
     {
-        double rtt = -1; try { var r = await ping.SendPingAsync(ProbeHost,TimeSpan.FromSeconds(1),new byte[32],null,ct); if (r.Status == IPStatus.Success) rtt = r.RoundtripTime; } catch { }
+        double rtt = -1; try { var r = await ping.SendPingAsync(activeProbe,TimeSpan.FromSeconds(1),new byte[32],null,ct); if (r.Status == IPStatus.Success) rtt = r.RoundtripTime; } catch { }
         if(ct.IsCancellationRequested)return null;
-        lock (sync) { var values = Report.Probes.TakeLast(19).Select(p => p.Rtt).Append(rtt).ToArray(); return new() { Time = Position, RequestTime = time, Rtt = rtt, Jitter = ProbeStatistics.Jitter(values), Loss = 100.0 * values.Count(x => x < 0) / values.Length, Host = ProbeHost, Feedback = settings.ProbeFeedback }; }
+        lock (sync) { var values = Report.Probes.TakeLast(19).Select(p => p.Rtt).Append(rtt).ToArray(); return new() { Time = Position, RequestTime = time, Rtt = rtt, Jitter = ProbeStatistics.Jitter(values), Loss = 100.0 * values.Count(x => x < 0) / values.Length, Host = activeProbe, Feedback = settings.ProbeFeedback }; }
     }
     public void Export(string path) { lock (sync) { if (Report == null) throw new InvalidOperationException("No report"); string temp = path + ".tmp"; File.WriteAllText(temp, System.Text.Json.JsonSerializer.Serialize(Report, ModelJson.Options)); File.Move(temp, path, true); } }
     public ProbeSample[] ProbeSnapshot() { lock (sync) return Report?.Probes.TakeLast(240).ToArray() ?? Array.Empty<ProbeSample>(); }
