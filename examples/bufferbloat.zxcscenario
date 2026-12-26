@@ -1,0 +1,59 @@
+{
+    "Stop":  0,
+    "Seed":  12345,
+    "Id":  "cfedd9226ee542ffa6d5ecc9286e8aca",
+    "Tags":  "network, QA",
+    "Clips":  [
+                  {
+                      "Duration":  5,
+                      "Repeat":  1,
+                      "Name":  "Baseline",
+                      "Id":  "6d4869f2d5564661926c307128671510",
+                      "Start":  0
+                  },
+                  {
+                      "Start":  5,
+                      "RampIn":  5,
+                      "Effects":  {
+                                      "Outbound":  {
+                                                       "LossOn":  false,
+                                                       "Delay":  40,
+                                                       "Distribution":  1,
+                                                       "Burst":  60,
+                                                       "BwOn":  true,
+                                                       "Jitter":  20,
+                                                       "DelayOn":  true,
+                                                       "Kbps":  32,
+                                                       "Loss":  0
+                                                   },
+                                      "Inbound":  {
+                                                      "LossOn":  false,
+                                                      "Delay":  40,
+                                                      "Distribution":  1,
+                                                      "Burst":  60,
+                                                      "BwOn":  true,
+                                                      "Jitter":  20,
+                                                      "DelayOn":  true,
+                                                      "Kbps":  32,
+                                                      "Loss":  0
+                                                  }
+                                  },
+                      "Repeat":  1,
+                      "Id":  "81b503641ba94cc7bb8526ca67fb91df",
+                      "RampOut":  5,
+                      "Name":  "Degrade",
+                      "Duration":  20
+                  },
+                  {
+                      "Duration":  5,
+                      "Repeat":  1,
+                      "Name":  "Recovery",
+                      "Id":  "c6dc35e73de342919b0cfd619a9c3461",
+                      "Start":  25
+                  }
+              ],
+    "Description":  "Baseline, degradation, recovery",
+    "Loops":  1,
+    "Name":  "bufferbloat",
+    "SchemaVersion":  1
+}
