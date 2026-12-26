@@ -74,7 +74,7 @@ Use traffic you own or have permission to test. The selected target and the engi
 
 Build a timeline with phases such as **Baseline → Degradation → Recovery**. Set when an effect starts, how long it lasts, and whether it ramps in or out. Scenarios can include conditional rules, and a recording can capture changes to effect settings for a later run.
 
-After two runs, open **Scenarios → Run history** and choose a baseline and a follow-up. Graphs share the same time axis, starting at scenario launch. LagLab shows which test conditions changed and shows missing measurements as gaps. Live ICMP probing is off until you explicitly enter a host; leave it blank for an offline scenario. Additive overlap preserves reorder duration and uses the later active periodic outage schedule as a unit. From a saved event you can inspect nearby retained packets and export the interval to PCAPNG when available.
+After two runs, open **Scenarios → Run history** and choose a baseline and a follow-up. Graphs share the same time axis, starting at scenario launch. LagLab shows which test conditions changed and shows missing measurements as gaps. Live ICMP probing is off until you explicitly enter a host; leave it blank for an offline scenario. Adaptive-rule dwell requires distinct fresh measurements; stale evidence returns control to the scheduled profile. Completed reports publish after final accounting, and disposal of an active run stops its transport. Additive overlap preserves reorder duration and uses the later active periodic outage schedule as a unit. From a saved event you can inspect nearby retained packets and export the interval to PCAPNG when available.
 
 
 ## Connections and packet capture
