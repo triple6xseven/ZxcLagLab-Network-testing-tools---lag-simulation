@@ -1,0 +1,14 @@
+bin/
+obj/
+artifacts/
+installer/
+.tools/
+*.user
+*.log
+*.pcap
+*.pcapng
+*.pfx
+*.p12
+*.key
+.env
+.vs/

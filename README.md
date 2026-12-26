@@ -2,7 +2,9 @@
 
 ZxcLagLab is a Windows network testing tool. It lets you see what happens when an app loses packets, gets a burst of latency, or has to recover on a slow connection. You can reproduce those conditions, inspect the traffic, and compare a run before and after a fix.
 
-**[Download the free Windows x64 beta](https://github.com/triple6xseven/zxc/releases/tag/v2.2.0-preview.34)** · **[Report a bug](https://github.com/triple6xseven/zxc/issues)** · **[Join the discussion](https://github.com/triple6xseven/zxc/discussions)**
+**[Get the source](https://github.com/triple6xseven/ZxcLagLab-Network-testing-tools---lag-simulation/archive/refs/heads/main.zip)** · **[Build preview.35](#build-from-source)** · **[Download the Windows x64 beta (preview.34)](https://github.com/triple6xseven/ZxcLagLab-Network-testing-tools---lag-simulation/releases/tag/v2.2.0-preview.34)** · **[Report a bug](https://github.com/triple6xseven/ZxcLagLab-Network-testing-tools---lag-simulation/issues)** · **[Join the discussion](https://github.com/triple6xseven/ZxcLagLab-Network-testing-tools---lag-simulation/discussions)**
+
+The current application source is **2.2.0-preview.35** under the [MIT license](LICENSE). The previous Windows download is preview.34 and keeps its bundled terms. WinDivert, fonts and Microsoft runtime components have [their own notices](THIRD-PARTY-NOTICES.txt).
 
 ![UDP packet copy editor in the Pixel Terminal theme, over a packet capture](pixel-udp-editor.png)
 
@@ -39,17 +41,22 @@ ZxcLagLab is a Windows network testing tool. It lets you see what happens when a
 
 ### Portable beta
 
-Download and extract the [portable ZIP](https://github.com/triple6xseven/zxc/releases/download/v2.2.0-preview.34/zxcLagLab-2.2.0-preview.34-public-beta-win-x64.zip), then run `zxcLagLab.exe` as administrator. The .NET 10 Desktop Runtime is included.
+Download and extract the [portable ZIP](https://github.com/triple6xseven/ZxcLagLab-Network-testing-tools---lag-simulation/releases/download/v2.2.0-preview.34/zxcLagLab-2.2.0-preview.34-public-beta-win-x64.zip), then run `zxcLagLab.exe` as administrator. The .NET 10 Desktop Runtime is included.
 
-The beta is unsigned. See the [release page](https://github.com/triple6xseven/zxc/releases/tag/v2.2.0-preview.34) for system requirements, SHA-256, and the SmartScreen notes.
+The beta is unsigned. See the [release page](https://github.com/triple6xseven/ZxcLagLab-Network-testing-tools---lag-simulation/releases/tag/v2.2.0-preview.34) for system requirements, SHA-256, and the SmartScreen notes.
 
-### Build from an existing development checkout
+### Build from source
 
-These steps are for developers who already have the project files. The public download does not require the build scripts.
+On Windows x64, install the .NET 10 SDK specified in [global.json](global.json). Download the source above or clone this repository. Open PowerShell in the folder containing [zxcLagLab.csproj](zxcLagLab.csproj).
 
-1. In File Explorer, go to the project root. If Windows marked a trusted copy of `build.bat` or `run-latest.bat` as downloaded, right-click that file and open **Properties → General**. If **Unblock** is shown, tick it and click **Apply**.
-2. Run `build.bat` from the project root.
-3. Open `artifacts/<version>/portable/zxcLagLab.exe`, or run `run-latest.bat` to open the newest successful portable build. The packaged ZIP is at `artifacts/zxcLagLab-<version>-portable.zip`.
+```powershell
+dotnet build .\zxcLagLab.csproj -c Release
+dotnet .\bin\Release\net10.0-windows\win-x64\zxcLagLab.dll --self-test
+```
+
+The self-test runs without a driver. For a self-contained ZIP, run `build.bat`. The output is `artifacts/zxcLagLab-<version>-portable.zip`. Use `run-latest.bat` to open the last successful portable build. The Windows application requests elevation for traffic control. Building the installer also requires Inno Setup 6 and its Russian language file.
+
+Start with [the command line](CommandLine.cs), [the desktop application](App.cs), [the network model](NetworkModel.cs) or [the tests](SelfTests.cs). The [example scenarios](examples) work without private captures. See the [contribution guide](CONTRIBUTING.md) to submit changes.
 
 ## Run your first test
 
@@ -108,7 +115,7 @@ The stress test used synthetic input. It did not measure capture throughput on a
 
 ## Feedback and support
 
-Use [Issues](https://github.com/triple6xseven/zxc/issues) for reproducible bugs and [Discussions](https://github.com/triple6xseven/zxc/discussions) for questions and ideas. When reporting a bug, include the version, the steps to reproduce it, and what you expected. Remove private addresses and payloads before sharing a capture.
+Use [Issues](https://github.com/triple6xseven/ZxcLagLab-Network-testing-tools---lag-simulation/issues) for reproducible bugs and [Discussions](https://github.com/triple6xseven/ZxcLagLab-Network-testing-tools---lag-simulation/discussions) for questions and ideas. When reporting a bug, include the version, the steps to reproduce it, and what you expected. Remove private addresses and payloads before sharing a capture.
 
 The beta is free. Donations are optional and help fund development of the full release.
 

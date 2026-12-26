@@ -1,0 +1,93 @@
+zxc LagLab third-party components
+
+Cascadia Code 2407.24, Copyright (c) 2019 - Present, Microsoft Corporation.
+The bundled unmodified regular font is provided under SIL Open Font License 1.1.
+License: licenses/Cascadia-Code-OFL.txt.
+Source: https://github.com/microsoft/cascadia-code/releases/tag/v2407.24.
+
+PT Serif, Copyright (c) 2010, ParaType Ltd. SIL Open Font License 1.1.
+License: licenses/PT-Serif-OFL.txt.
+Source: https://github.com/google/fonts/tree/main/ofl/ptserif.
+
+Optional NVIDIA NVML hardware readings use the library already installed with
+the local NVIDIA driver. zxc LagLab does not redistribute nvml.dll or the
+NVIDIA driver. See https://docs.nvidia.com/deploy/nvml-api/latest/nvml-api-reference.html.
+
+WinDivert 2.2.2, Windows Packet Divert
+Copyright (c) basil. See upstream source for all copyright notices.
+Project: https://github.com/basil00/WinDivert/tree/v2.2.2
+Homepage: https://reqrypt.org/windivert.html
+This distribution elects GNU Lesser General Public License version 3 (LGPLv3).
+The unmodified upstream license, including LGPLv3 and incorporated GPLv3,
+is included at licenses/WinDivert-LICENSE.txt.
+Corresponding source: licenses/WinDivert-2.2.2-source.zip.
+Build instructions and scripts are included in that source archive.
+WinDivert.dll and WinDivert64.sys are separate components and are not subject
+to the zxc LagLab MIT license. They retain all rights granted by LGPL.
+You may replace the dynamically loaded WinDivert library with an
+interface-compatible modified version. Reverse engineering for debugging
+modifications to that library is not restricted by the zxc LagLab license.
+Modified drivers must satisfy the operating system's driver loading rules.
+Source and binary provenance/hashes: licenses/WinDivert-provenance.txt.
+
+Microsoft .NET / WPF
+The self-contained distribution includes Microsoft .NET runtime components.
+Their upstream licenses and third-party notices are included under licenses/
+with filenames starting microsoft.netcore.app and microsoft.windowsdesktop.app. The runtime is not covered by the
+zxc LagLab MIT license.
+
+Inno Setup (installer only)
+https://jrsoftware.org/isinfo.php
+The generated installer is subject to the Inno Setup distribution terms.
+
+Theme geometry is drawn in code. Theme material illustrations were generated for this project; see assets/ASSETS.md. The application is not endorsed by
+Microsoft, Alienware, or the owners of referenced games or other trademarks.
+
+Additional interface fonts from https://github.com/google/fonts/tree/main/ofl.
+Each original font is redistributed under the SIL Open Font License 1.1.
+Original copyright and license notices follow in licenses/interface-fonts/.
+- Inter — licenses/interface-fonts/inter-OFL.txt
+- Manrope — licenses/interface-fonts/manrope-OFL.txt
+- Golos Text — licenses/interface-fonts/golostext-OFL.txt
+- Geologica — licenses/interface-fonts/geologica-OFL.txt
+- Onest — licenses/interface-fonts/onest-OFL.txt
+- Unbounded — licenses/interface-fonts/unbounded-OFL.txt
+- Exo 2 — licenses/interface-fonts/exo2-OFL.txt
+- Russo One — licenses/interface-fonts/russoone-OFL.txt
+- Play — licenses/interface-fonts/play-OFL.txt
+- Comfortaa — licenses/interface-fonts/comfortaa-OFL.txt
+- Andika — licenses/interface-fonts/andika-OFL.txt
+- Commissioner — licenses/interface-fonts/commissioner-OFL.txt
+- Montserrat — licenses/interface-fonts/montserrat-OFL.txt
+- Oswald — licenses/interface-fonts/oswald-OFL.txt
+- Roboto Condensed — licenses/interface-fonts/robotocondensed-OFL.txt
+- Alumni Sans — licenses/interface-fonts/alumnisans-OFL.txt
+- Yanone Kaffeesatz — licenses/interface-fonts/yanonekaffeesatz-OFL.txt
+- Cuprum — licenses/interface-fonts/cuprum-OFL.txt
+- Alumni Sans Pinstripe — licenses/interface-fonts/alumnisanspinstripe-OFL.txt
+- Yeseva One — licenses/interface-fonts/yesevaone-OFL.txt
+- Old Standard TT — licenses/interface-fonts/oldstandardtt-OFL.txt
+- Cormorant Garamond — licenses/interface-fonts/cormorantgaramond-OFL.txt
+- Bellota — licenses/interface-fonts/bellota-OFL.txt
+- Playfair Display — licenses/interface-fonts/playfairdisplay-OFL.txt
+- Vollkorn — licenses/interface-fonts/vollkorn-OFL.txt
+- Alegreya — licenses/interface-fonts/alegreya-OFL.txt
+- Lora — licenses/interface-fonts/lora-OFL.txt
+- Brygada 1918 — licenses/interface-fonts/brygada1918-OFL.txt
+- Caveat — licenses/interface-fonts/caveat-OFL.txt
+- Bad Script — licenses/interface-fonts/badscript-OFL.txt
+- Marck Script — licenses/interface-fonts/marckscript-OFL.txt
+- Pangolin — licenses/interface-fonts/pangolin-OFL.txt
+- Neucha — licenses/interface-fonts/neucha-OFL.txt
+- Amatic SC — licenses/interface-fonts/amaticsc-OFL.txt
+- Pacifico — licenses/interface-fonts/pacifico-OFL.txt
+- Lobster — licenses/interface-fonts/lobster-OFL.txt
+- JetBrains Mono — licenses/interface-fonts/jetbrainsmono-OFL.txt
+- IBM Plex Mono — licenses/interface-fonts/ibmplexmono-OFL.txt
+- Source Code Pro — licenses/interface-fonts/sourcecodepro-OFL.txt
+- Fira Code — licenses/interface-fonts/firacode-OFL.txt
+- Roboto Mono — licenses/interface-fonts/robotomono-OFL.txt
+- PT Mono — licenses/interface-fonts/ptmono-OFL.txt
+- Press Start 2P — licenses/interface-fonts/pressstart2p-OFL.txt
+- Ruslan Display — licenses/interface-fonts/ruslandisplay-OFL.txt
+- Fira Mono — licenses/interface-fonts/firamono-OFL.txt

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Version>2.2.0-preview.35</Version>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <!-- Settings/model fields are populated by JSON and the property editors. -->
+    <NoWarn>$(NoWarn);CS0649</NoWarn>
+    <UseWPF>true</UseWPF>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>zxcLagLab</AssemblyName>
+    <Product>zxc LagLab</Product>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ApplicationIcon>zxc-mark-10.ico</ApplicationIcon>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Light)'=='1'">
+    <DefineConstants>$(DefineConstants);LIGHT</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="tests\**; .tools\**" />
+    <None Include="LICENSE;THIRD-PARTY-NOTICES.txt;licenses\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Resource Include="zxc-mark-10.ico" />
+    <None Include="WinDivert.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('WinDivert.dll')" />
+    <None Include="WinDivert64.sys" CopyToOutputDirectory="PreserveNewest" Condition="Exists('WinDivert64.sys')" />
+    <None Include="lang.*.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="assets\*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="assets\zxc-overdrive.png;assets\zxc-overdrive-2001.png" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
+    <None Update="assets\*.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="assets\fonts\*.ttf" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
