@@ -107,6 +107,10 @@ Bind network effects to a keyboard or mouse button. Use a toggle, apply effects 
 
 ## Tested behavior
 
+**Windows CI (source preview.35).** [Run 52023532458](https://github.com/triple6xseven/ZxcLagLab-Network-testing-tools---lag-simulation/actions/runs/52023532458) built the desktop application, passed 61 core and 89 Studio checks, and validated the three bundled scenarios (bufferbloat, mobile and Wi-Fi). The Studio tests used in-memory transport and loopback sockets. No WinDivert handle was opened.
+
+**Local measurements (separate from CI).**
+
 In a local UDP test with WinDivert, a configured 120 ms delay produced a measured median of 121.47 ms. After the effect stopped, the median returned to 0.01 ms. In a separate packet-loss test, all eight test packets were intentionally dropped with no send errors.
 
 The packet inspector also handled 180,400 synthetic packets in a 30-second stress test with zero input-buffer drops. It retained about 614 KiB of packet data at the end of the run.
